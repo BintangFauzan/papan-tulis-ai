@@ -1,0 +1,409 @@
+# FASE 3 — MCP Server (Tools + WebSocket Client + Entry Point)
+
+Ini adalah **Fase 3 dari 4 fase**. Fase 1 dan 2 sudah selesai:
+- `server/index.js` berjalan di port 3000 dan 3001
+- React client sudah build dan canvas putih muncul di browser
+
+Jangan ubah file dari Fase 1 dan 2. Hanya kerjakan file di scope fase ini.
+
+---
+
+## Scope Fase 3 (HANYA ini yang boleh dikerjakan)
+
+1. `mcp-server/tools.js`
+2. `mcp-server/ws-client.js`
+3. `mcp-server/index.js`
+
+---
+
+## Instruksi Detail
+
+### `mcp-server/tools.js`
+
+Definisikan array berisi 6 tool definition object dan export sebagai default.
+Setiap object mengikuti format MCP tool schema.
+
+```javascript
+const tools = [
+  {
+    name: 'draw_stroke',
+    description: 'Draw a freehand stroke on the whiteboard canvas. Use relative coordinates where (0,0) is top-left and (1,1) is bottom-right.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        points: {
+          type: 'array',
+          description: 'Array of {x, y} coordinate objects. Use at least 20 points for smooth curves.',
+          items: {
+            type: 'object',
+            properties: {
+              x: { type: 'number', minimum: 0, maximum: 1 },
+              y: { type: 'number', minimum: 0, maximum: 1 }
+            },
+            required: ['x', 'y']
+          },
+          minItems: 2
+        },
+        color: {
+          type: 'string',
+          description: 'Hex color code. Default: #333333'
+        },
+        width: {
+          type: 'number',
+          description: 'Brush width in pixels, range 1-50. Default: 3'
+        },
+        opacity: {
+          type: 'number',
+          description: 'Opacity from 0.0 to 1.0. Default: 1.0'
+        }
+      },
+      required: ['points']
+    }
+  },
+  {
+    name: 'clear_canvas',
+    description: 'Clear the entire whiteboard canvas. All strokes will be removed.',
+    inputSchema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'set_brush',
+    description: 'Set the active brush properties before drawing. Call this before draw_stroke to change color or size.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        color: {
+          type: 'string',
+          description: 'Hex color code, e.g. #FF5733'
+        },
+        size: {
+          type: 'number',
+          description: 'Brush size in pixels, range 1-100'
+        },
+        opacity: {
+          type: 'number',
+          description: 'Opacity from 0.0 to 1.0'
+        }
+      }
+    }
+  },
+  {
+    name: 'write_text',
+    description: 'Write text at a specific position on the whiteboard.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        x: {
+          type: 'number',
+          description: 'X position, relative 0.0-1.0',
+          minimum: 0,
+          maximum: 1
+        },
+        y: {
+          type: 'number',
+          description: 'Y position, relative 0.0-1.0',
+          minimum: 0,
+          maximum: 1
+        },
+        text: {
+          type: 'string',
+          description: 'The text to write on the canvas'
+        },
+        fontSize: {
+          type: 'number',
+          description: 'Font size in pixels. Default: 24'
+        },
+        color: {
+          type: 'string',
+          description: 'Text color hex. Default: #333333'
+        }
+      },
+      required: ['x', 'y', 'text']
+    }
+  },
+  {
+    name: 'undo_last',
+    description: 'Undo the last drawing action on the whiteboard.',
+    inputSchema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'get_canvas_info',
+    description: 'Get current canvas state: stroke count and active brush settings. Call this to check drawing progress.',
+    inputSchema: {
+      type: 'object',
+      properties: {}
+    }
+  }
+]
+
+export default tools
+```
+
+### `mcp-server/ws-client.js`
+
+WebSocket client yang mengirim events ke `server/index.js`.
+
+Spesifikasi:
+- Connect ke `ws://localhost:3001`
+- Jika koneksi belum ready saat `sendEvent` dipanggil, simpan pesan di array
+  `messageQueue` dan kirim setelah `onopen`
+- Auto-reconnect setiap **2000ms** jika `onclose` terpanggil
+- Log status ke console dengan prefix `[MCP-WS]`
+
+```javascript
+// Konstanta
+const WS_URL = 'ws://localhost:3001'
+const RECONNECT_DELAY = 2000
+
+let ws = null
+let messageQueue = []
+let reconnectTimer = null
+
+function connect() {
+  ws = new WebSocket(WS_URL)
+
+  ws.onopen = () => {
+    console.log('[MCP-WS] Connected to WebSocket server')
+    // Flush queue
+    messageQueue.forEach(msg => ws.send(msg))
+    messageQueue = []
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+  }
+
+  ws.onclose = () => {
+    console.log(`[MCP-WS] Disconnected. Reconnecting in ${RECONNECT_DELAY}ms...`)
+    reconnectTimer = setTimeout(connect, RECONNECT_DELAY)
+  }
+
+  ws.onerror = (err) => {
+    console.error('[MCP-WS] Error:', err.message)
+  }
+}
+
+export function sendEvent(type, data = {}) {
+  const message = JSON.stringify({ type, data })
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(message)
+  } else {
+    messageQueue.push(message)
+  }
+}
+
+// Mulai connect saat module di-import
+connect()
+```
+
+### `mcp-server/index.js`
+
+Entry point MCP server menggunakan `@modelcontextprotocol/sdk`.
+
+**State internal:**
+```javascript
+let state = {
+  currentColor: '#333333',
+  currentBrushSize: 3,
+  currentOpacity: 1.0,
+  strokeHistory: []
+}
+```
+
+**Setup MCP Server:**
+```javascript
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { sendEvent } from './ws-client.js'
+import tools from './tools.js'
+
+const server = new McpServer({
+  name: 'ai-whiteboard',
+  version: '1.0.0'
+})
+```
+
+**Register setiap tool menggunakan `server.tool()`:**
+
+Untuk setiap tool dari `tools.js`, daftarkan handler-nya. Format:
+```javascript
+server.tool(toolName, toolDescription, inputSchemaShape, handlerFn)
+```
+
+Handler per tool:
+
+**`draw_stroke`:**
+```javascript
+async ({ points, color, width, opacity }) => {
+  const strokeData = {
+    id: `stroke_${Date.now()}`,
+    points,
+    color: color || state.currentColor,
+    width: width || state.currentBrushSize,
+    opacity: opacity !== undefined ? opacity : state.currentOpacity
+  }
+  state.strokeHistory.push(strokeData)
+  sendEvent('draw_stroke', strokeData)
+  return {
+    content: [{
+      type: 'text',
+      text: `Drew stroke with ${points.length} points. Total strokes: ${state.strokeHistory.length}`
+    }]
+  }
+}
+```
+
+**`clear_canvas`:**
+```javascript
+async () => {
+  state.strokeHistory = []
+  sendEvent('clear_canvas', {})
+  return {
+    content: [{ type: 'text', text: 'Canvas cleared.' }]
+  }
+}
+```
+
+**`set_brush`:**
+```javascript
+async ({ color, size, opacity }) => {
+  if (color) state.currentColor = color
+  if (size) state.currentBrushSize = size
+  if (opacity !== undefined) state.currentOpacity = opacity
+  sendEvent('set_brush', { color: state.currentColor, size: state.currentBrushSize, opacity: state.currentOpacity })
+  return {
+    content: [{
+      type: 'text',
+      text: `Brush set — color: ${state.currentColor}, size: ${state.currentBrushSize}, opacity: ${state.currentOpacity}`
+    }]
+  }
+}
+```
+
+**`write_text`:**
+```javascript
+async ({ x, y, text, fontSize, color }) => {
+  const textData = {
+    x,
+    y,
+    text,
+    fontSize: fontSize || 24,
+    color: color || state.currentColor
+  }
+  sendEvent('write_text', textData)
+  return {
+    content: [{ type: 'text', text: `Written text: "${text}" at (${x}, ${y})` }]
+  }
+}
+```
+
+**`undo_last`:**
+```javascript
+async () => {
+  if (state.strokeHistory.length === 0) {
+    return { content: [{ type: 'text', text: 'Nothing to undo.' }] }
+  }
+  state.strokeHistory.pop()
+  sendEvent('undo_last', {})
+  return {
+    content: [{
+      type: 'text',
+      text: `Undone. Remaining strokes: ${state.strokeHistory.length}`
+    }]
+  }
+}
+```
+
+**`get_canvas_info`:**
+```javascript
+async () => {
+  return {
+    content: [{
+      type: 'text',
+      text: JSON.stringify({
+        strokeCount: state.strokeHistory.length,
+        currentColor: state.currentColor,
+        currentBrushSize: state.currentBrushSize,
+        currentOpacity: state.currentOpacity
+      }, null, 2)
+    }]
+  }
+}
+```
+
+**Start server di bagian bawah file:**
+```javascript
+async function main() {
+  const transport = new StdioServerTransport()
+  await server.connect(transport)
+  console.error('[MCP] AI Whiteboard MCP server running on stdio')
+}
+
+main().catch(console.error)
+```
+
+> Catatan: gunakan `console.error` bukan `console.log` untuk log di MCP server.
+> MCP server berkomunikasi via stdout, jadi `console.log` akan merusak protokol.
+> `console.error` aman karena menulis ke stderr.
+
+---
+
+## Aturan Penting
+
+- Semua log di `mcp-server/index.js` WAJIB menggunakan `console.error`, bukan `console.log`
+- Jangan ubah file dari Fase 1 dan 2
+- Jangan install dependency baru
+- Gunakan ES Modules di semua file
+
+---
+
+## Test Akhir Fase 3
+
+**Test 1 — MCP server bisa dijalankan manual:**
+```bash
+node mcp-server/index.js
+```
+Harus muncul di stderr:
+```
+[MCP-WS] Connected to WebSocket server   (jika server/index.js sedang jalan)
+[MCP] AI Whiteboard MCP server running on stdio
+```
+
+**Test 2 — Verifikasi di Gemini CLI:**
+1. Pastikan `node server/index.js` sedang berjalan di terminal lain
+2. Jalankan `gemini` dari folder root project
+3. Ketik `/mcp`
+4. Harus muncul:
+```
+🟢 ai-whiteboard - Ready (6 tools)
+Tools:
+  - mcp_ai-whiteboard_draw_stroke
+  - mcp_ai-whiteboard_clear_canvas
+  - mcp_ai-whiteboard_set_brush
+  - mcp_ai-whiteboard_write_text
+  - mcp_ai-whiteboard_undo_last
+  - mcp_ai-whiteboard_get_canvas_info
+```
+
+**Test 3 — Test end-to-end:**
+1. Buka browser ke `http://localhost:3000`
+2. Di Gemini CLI ketik: `"Draw a simple circle in the center of the canvas"`
+3. Harus muncul goresan di browser secara real-time
+
+---
+
+## Laporan Setelah Selesai
+
+Setelah Fase 3 selesai, berikan laporan:
+1. Daftar file yang sudah ditulis
+2. Apakah `node mcp-server/index.js` berjalan tanpa error?
+3. Apakah `/mcp` di Gemini CLI menampilkan 6 tools dengan status 🟢?
+4. Apakah test end-to-end (menggambar lingkaran) berhasil muncul di browser?
+5. **Berapa total token yang sudah terpakai sejak awal sesi?**
+
+Laporan token dibutuhkan untuk memutuskan apakah lanjut ke Fase 4.

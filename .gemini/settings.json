@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "whiteboard-server": {
+      "command": "node",
+      "args": ["D:/Belajar/Belajar React/Papan Tulis AI/papan-tulis-ai/mcp-server/index.js"]
+    }
+  }
+}

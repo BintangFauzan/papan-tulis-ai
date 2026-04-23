@@ -1,0 +1,10 @@
+saya mendapat error yang cukup aneh sebenarnya fungsi menggambarnya sudah bisa berjalan tetapi sepertinya ada bug looping karena sesudah itu
+mcp mendapatkan error berupa : ℹ MCP issues detected. Run /mcp list for status.
+
+tetapi ketika dijalankan secara manual dengan menggunakan perintah : node "D:\Belajar\Belajar React\Papan Tulis AI\papan-tulis-ai\mcp-server\index.js"
+server malah berjalan:
+
+[MCP] AI Whiteboard MCP server running on stdio
+[MCP-WS] Connected to WebSocket server
+
+bisakah anda cek?

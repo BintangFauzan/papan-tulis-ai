@@ -1,0 +1,25 @@
+{
+  "name": "ai-whiteboard",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/launch.js",
+    "server": "node server/index.js",
+    "mcp": "node mcp-server/index.js",
+    "client:dev": "vite client",
+    "client:build": "vite build client --outDir ../client-dist"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "express": "^4.18.0",
+    "ws": "^8.14.0",
+    "open": "^10.0.0",
+    "cors": "^2.8.5"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0",
+    "@vitejs/plugin-react": "^4.0.0",
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0"
+  }
+}
