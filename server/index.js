@@ -35,7 +35,8 @@ wss.on('connection', (ws) => {
   ws.on('message', (message) => {
     try {
       const data = JSON.parse(message.toString());
-      
+      console.log(`[WS] Received from MCP: ${data.type}`);
+
       if (data.type === 'draw_stroke') {
         strokeHistory.push(data.data);
       } else if (data.type === 'clear_canvas') {
@@ -43,9 +44,10 @@ wss.on('connection', (ws) => {
       } else if (data.type === 'undo_last') {
         strokeHistory.pop();
       }
-      
+
       wss.clients.forEach(client => {
         if (client.readyState === WebSocket.OPEN) {
+          console.log(`[WS] Broadcasting ${data.type} to ${wss.clients.size} clients`);
           client.send(JSON.stringify(data));
         }
       });

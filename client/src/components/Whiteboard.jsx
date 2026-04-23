@@ -44,7 +44,8 @@ export default function Whiteboard() {
           wsEvent.data.points,
           wsEvent.data.color,
           wsEvent.data.width,
-          wsEvent.data.opacity
+          wsEvent.data.opacity,
+          false // animated: false
         )
         break
 

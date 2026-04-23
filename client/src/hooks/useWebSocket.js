@@ -19,6 +19,7 @@ export default function useWebSocket() {
     wsRef.current.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data)
+        console.log('[WS] Received event:', data.type)
         setLastEvent(data)
       } catch (error) {
         console.error('Error parsing WebSocket message:', error)
